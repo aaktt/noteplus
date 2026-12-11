@@ -2,11 +2,13 @@
 
 A local notebook for Windows x64. Write rich text and checklists, pin notes, organise them in folders, and search by text or tag. Drop images and files into a note to keep a local copy. Each attachment can be up to 32 MB.
 
-## Run
+## Install on Windows
 
-[Download note+ for Windows x64](https://github.com/aaktt/noteplus/releases/latest/download/noteplus-windows-x64.zip)
+**[Download note+ for Windows x64 (.exe)](https://github.com/aaktt/noteplus/releases/latest/download/noteplus-setup.exe)**
 
-Extract the entire `noteplus-windows-x64.zip` archive into a folder and open `noteplus.exe`. Keep the included DLL beside the executable. The app uses the Microsoft Edge WebView2 Runtime. You only need Rust and Node.js if you build from source.
+Open `noteplus-setup.exe` and click **Install**. Setup adds note+ to the Start menu and opens it when finished. Tick **Create a desktop shortcut** if you want one. Setup downloads Microsoft WebView2 only if it’s missing.
+
+Prefer a portable copy? [Download the ZIP](https://github.com/aaktt/noteplus/releases/latest/download/noteplus-windows-x64.zip), extract the whole folder, then open `noteplus.exe`. Keep the DLL beside it.
 
 Start typing as soon as the window opens. The cursor starts in the body of a blank note. If you leave that note untouched, note+ reuses it on the next launch.
 
@@ -26,7 +28,7 @@ Open **Settings → Appearance** to pick a local picture, animated GIF, animated
 
 ## Keep your notes
 
-The app autosaves to `%LOCALAPPDATA%\noteplus\notebook.sqlite3` for the current Windows user. The portable ZIP contains the app only. Reinstalling it on a new computer will not transfer your notes.
+The app autosaves to `%LOCALAPPDATA%\noteplus\notebook.sqlite3` for the current Windows user. The installed and portable versions share this notebook. Uninstalling note+ keeps your data on this PC. To move your notes to another computer, use a backup.
 
 1. Open **Settings → Local data → Save a backup** and choose a new `.noteplus` filename. Store a copy on a separate drive.
 2. On the destination PC, choose **Settings → Local data → Restore backup**. This replaces the current notebook. The app first saves a copy of it in the local notebook folder.
@@ -51,5 +53,7 @@ npm.cmd run desktop
 ```
 
 This bundles the editor, font, icons and artwork locally, compiles the Rust app, and creates `dist\noteplus\noteplus.exe` and `dist\noteplus-windows-x64.zip`. For development, run `npm.cmd run build` after changing the interface and before building with Cargo. Run `cargo test --release` for the Rust tests.
+
+To package the same files as an installer, install [NSIS 3](https://nsis.sourceforge.io/Download) and run `.\scripts\build-installer.ps1` in PowerShell after the desktop build. The script verifies the Microsoft signature on the [WebView2 bootstrapper](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution) and creates `dist\noteplus-setup.exe`. Use `-MakeNSIS` to specify the compiler path or `-WebView2Setup` to supply a local bootstrapper.
 
 Rust handles the native window and local SQLite database. Tao and Wry host the Tiptap editor in WebView2. Third-party notices and the Inter font licence accompany the packaged executable.
