@@ -1,6 +1,6 @@
 # note+
 
-A local notebook for Windows x64. Write rich text and checklists, pin notes, organise them in folders, and search by text or tag. Drop images and files into a note to keep a local copy. Each attachment can be up to 32 MiB.
+A local notebook for Windows x64. Write rich text and checklists, pin notes, organise them in folders, and search by text or tag. Drop images and files into a note to keep a local copy. Each attachment can be up to 32 MB.
 
 ## Run
 
@@ -14,7 +14,7 @@ The Windows icon starts blank. Under **Settings → Appearance → App icon**, c
 
 Your icon lives in `%LOCALAPPDATA%\noteplus\app-icon.ico` on this PC, separate from notebook backups. The original picture can be moved or deleted.
 
-Open **Settings → Appearance** to pick a local picture, animated GIF, animated WebP, muted H.264 MP4 or solid colour. Animations up to 48 MiB keep their original frames and timing. Use **Play** and **Pause** to control motion, or adjust shade, blur, position, accent colour and text size. Backgrounds live in each user's notebook and travel with its backups. The app package contains only the built-in themes.
+Open **Settings → Appearance** to pick a local picture, animated GIF, animated WebP, muted H.264 MP4 or solid colour. Animations up to 48 MB keep their original frames and timing. Use **Play** and **Pause** to control motion, or adjust shade, blur, position, accent colour and text size. Backgrounds live in each user's notebook and travel with its backups. The app package contains only the built-in themes.
 
 | Shortcut | Action |
 | --- | --- |
