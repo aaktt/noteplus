@@ -1,0 +1,25 @@
+{
+  "name": "noteplus",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/bundle.mjs",
+    "desktop": "npm run build && cargo build --release && node scripts/package.mjs",
+    "test:desktop": "node tests/desktop.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.3.1",
+    "@tiptap/core": "3.35.2",
+    "@tiptap/extension-list": "3.35.2",
+    "@tiptap/extension-placeholder": "3.35.2",
+    "@tiptap/pm": "3.35.2",
+    "@tiptap/starter-kit": "3.35.2",
+    "lucide": "1.90.0"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.0"
+  }
+}

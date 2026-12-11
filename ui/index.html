@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>note+</title>
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="icon" href="data:," />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <div id="wall"></div>
+    <div id="shade"></div>
+    <div id="shell">
+      <aside id="sidebar">
+        <div class="sidebar-drag drag" aria-hidden="true"></div>
+        <button id="new" class="row primary" title="New note (Ctrl+N)">
+          <i data-i="Plus"></i><b>New note</b><kbd>Ctrl N</kbd>
+        </button>
+        <button id="search" class="row" title="Search (Ctrl+K)">
+          <i data-i="Search"></i><span>Search</span><kbd>Ctrl K</kbd>
+        </button>
+        <nav>
+          <button class="row" data-view="all" title="All notes">
+            <i data-i="NotebookText"></i><span>All notes</span>
+          </button>
+          <button class="row" data-view="pins" title="Pinned">
+            <i data-i="Pin"></i><span>Pinned</span>
+          </button>
+          <button class="row" data-view="files" title="Attachments">
+            <i data-i="Paperclip"></i><span>Attachments</span>
+          </button>
+          <button class="row" data-view="locked" title="Locked">
+            <i data-i="LockKeyhole"></i><span>Locked</span>
+          </button>
+        </nav>
+        <div class="folder-label">
+          <span>Folders</span
+          ><button id="new-folder" class="ic" title="New folder"><i data-i="Plus"></i></button>
+        </div>
+        <div id="folders"></div>
+        <div id="side-bottom">
+          <button class="row" data-view="trash" title="Trash">
+            <i data-i="Trash2"></i><span>Trash</span>
+          </button>
+          <button id="settings" class="row" title="Settings (Ctrl+,)">
+            <i data-i="Settings"></i><span>Settings</span>
+          </button>
+        </div>
+      </aside>
+      <section id="library">
+        <div class="library-head drag">
+          <h2 id="list-title">All notes</h2>
+          <button id="sort" class="ic" title="Sort notes"><i data-i="ArrowDownWideNarrow"></i></button>
+        </div>
+        <div id="search-box" hidden>
+          <i data-i="Search"></i
+          ><input type="search" id="query" placeholder="Search notes and tags" autocomplete="off" /><button
+            class="ic"
+            id="clear-search"
+            title="Close search"
+          >
+            <i data-i="X"></i>
+          </button>
+        </div>
+        <div id="list"></div>
+      </section>
+      <main>
+        <header class="drag">
+          <button id="sidebar-toggle" class="ic" title="Toggle sidebar (Ctrl+\)">
+            <i data-i="PanelLeft"></i>
+          </button>
+          <span class="divider"></span>
+          <button id="move" class="crumb" title="Move to folder">
+            <i data-i="Folder"></i><span id="location">All notes</span><i data-i="ChevronRight"></i>
+          </button>
+          <span class="spacer"></span>
+          <button class="ic" id="lock-note" title="Lock with password"><i data-i="LockKeyhole"></i></button>
+          <button class="ic" id="pin" title="Pin note"><i data-i="Pin"></i></button>
+          <button class="ic" id="focus" title="Focus mode (F11)"><i data-i="Maximize"></i></button>
+          <button class="ic" id="more" title="Note options"><i data-i="Ellipsis"></i></button>
+          <span class="divider"></span>
+          <button class="window" id="minimize" title="Minimize"><i data-i="Minus"></i></button>
+          <button class="window" id="maximize" title="Maximize or restore"><i data-i="Square"></i></button>
+          <button class="window" id="quit" title="Close"><i data-i="X"></i></button>
+        </header>
+        <div id="tools" role="toolbar" aria-label="Formatting">
+          <button id="format" title="Paragraph style"><span>Text</span><i data-i="ChevronDown"></i></button>
+          <span class="divider"></span>
+          <button class="ic" data-cmd="bold" title="Bold (Ctrl+B)"><i data-i="Bold"></i></button>
+          <button class="ic" data-cmd="italic" title="Italic (Ctrl+I)"><i data-i="Italic"></i></button>
+          <button class="ic" data-cmd="underline" title="Underline (Ctrl+U)">
+            <i data-i="Underline"></i>
+          </button>
+          <span class="divider"></span>
+          <button class="ic" data-cmd="bulletList" title="Bulleted list"><i data-i="List"></i></button>
+          <button class="ic" data-cmd="taskList" title="Checklist"><i data-i="SquareCheckBig"></i></button>
+          <span class="divider"></span>
+          <button class="ic" id="attach" title="Attach a file"><i data-i="Paperclip"></i></button>
+          <button class="ic" id="link" title="Insert link"><i data-i="Link2"></i></button>
+          <button class="ic" id="photo" title="Insert image"><i data-i="Image"></i></button>
+        </div>
+        <div id="trash-tools" hidden>
+          <span>In Trash</span><button id="restore-note">Restore</button
+          ><button id="erase" class="danger">Delete permanently</button>
+        </div>
+        <div id="scroll">
+          <article id="paper" hidden>
+            <textarea
+              id="title"
+              rows="1"
+              placeholder="Untitled"
+              aria-label="Note title"
+              maxlength="400"
+              spellcheck="false"
+            ></textarea>
+            <div id="meta">
+              <span id="date"></span><span id="tag-list"></span
+              ><button id="tags" title="Edit tags"><i data-i="Plus"></i>Tag</button
+              ><button id="relock" hidden><i data-i="LockKeyhole"></i>Lock now</button>
+            </div>
+            <div id="editor"></div>
+          </article>
+          <section id="blank" hidden></section>
+        </div>
+        <footer>
+          <button id="saved" title="Save now (Ctrl+S)">
+            <i data-i="Check"></i><span>Saved locally</span></button
+          ><span class="spacer"></span><span id="count"></span>
+        </footer>
+      </main>
+    </div>
+    <input type="file" id="file-input" multiple hidden />
+    <input type="file" id="picture-input" accept="image/*" multiple hidden />
+    <div id="menu" hidden></div>
+    <dialog id="dialog"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <div id="edges"></div>
+  </body>
+</html>
