@@ -1,4 +1,4 @@
-import { $, $$, el, icon, button, post, rpc, toast, menu, modal, promptBox, hideMenu } from './common.js'
+import { $, $$, el, icon, button, post, rpc, toast, menu, promptBox, hideMenu } from './common.js'
 import { makeEditor } from './editor.js'
 import { settings, prefs, initPrefs, persist } from './settings.js'
 
@@ -522,6 +522,9 @@ function unlockNote() {
   const n = current
   promptBox('Unlock note', {
     submit: 'Unlock',
+    description: n.hasRecovery
+      ? 'Unlocking enables password resets for anyone using this Windows account.'
+      : undefined,
     fields: [{ label: 'Password', type: 'password', required: true }],
     action: async (password) => {
       const body = await rpc('unlock', { id: n.id, password })
@@ -529,46 +532,7 @@ function unlockNote() {
     },
   })
 }
-function showRecovery(recovery, reset) {
-  const dialog = modal(reset ? 'Save your new recovery key' : 'Save your recovery key', 'recovery')
-  dialog.oncancel = (e) => e.preventDefault()
-  const description = el(
-    'p',
-    'hint',
-    'This key is shown only once. Keep it somewhere private, outside this notebook. Anyone with the key can reset this note’s password.',
-  )
-  const key = el('code', '', recovery)
-  key.id = 'recovery-key'
-  key.tabIndex = 0
-  const warning = el(
-    'p',
-    'hint',
-    reset
-      ? 'The previous password and recovery key no longer work.'
-      : 'If you lose both your password and this key, the note cannot be recovered.',
-  )
-  const actions = el('div', 'actions')
-  const copy = button('Copy key', 'secondary', 'Copy', async () => {
-    try {
-      await navigator.clipboard.writeText(key.textContent)
-      copy.replaceChildren(icon('Check'), el('span', '', 'Copied'))
-    } catch {
-      key.focus()
-      window.getSelection().selectAllChildren(key)
-      toast('Press Ctrl+C to copy your key.')
-    }
-  })
-  copy.id = 'recovery-copy'
-  const done = button('Done', 'primary', null, () => {
-    key.textContent = ''
-    dialog.close()
-  })
-  done.id = 'recovery-done'
-  actions.append(copy, done)
-  dialog.append(description, key, warning, actions)
-  key.focus()
-}
-function setPassword(reset) {
+function setPassword(reset, needsCredential = false) {
   const n = current
   const fields = [
     {
@@ -577,35 +541,34 @@ function setPassword(reset) {
       required: true,
       placeholder: 'At least 8 characters',
     },
-    { label: reset ? 'Confirm new password' : 'Confirm password', type: 'password', required: true },
+    { label: 'Confirm password', type: 'password', required: true },
   ]
-  if (reset)
+  if (needsCredential)
     fields.unshift({
-      label: n.hasRecovery === false ? 'Current password' : 'Current password or recovery key',
+      label: n.hasRecovery ? 'Current password or old recovery key' : 'Current password',
       type: 'password',
       required: true,
     })
-  const caption = reset ? 'Reset password' : 'Lock note'
-  const description = reset
-    ? 'Choose a new password. You’ll receive a new recovery key and the note will lock again.'
-    : 'Encrypt this note’s title, text, tags and files. Its folder and dates stay visible. You’ll receive a private recovery key.'
-  promptBox(caption, {
+  const description = needsCredential
+    ? 'Verify this older or restored note once to enable password resets on this PC. The note will stay locked.'
+    : reset
+      ? 'Choose a new password. Your note will stay locked.'
+      : 'Hide the title, text and files until you unlock this note. Anyone using this Windows account can reset the password.'
+  promptBox(reset ? 'Reset password' : 'Lock note', {
     description,
-    submit: caption,
+    submit: reset ? 'Save' : 'Lock note',
     fields,
     action: async (...values) => {
-      const credential = reset ? values.shift() : undefined
+      const credential = needsCredential ? values.shift() : undefined
       const [password, confirm] = values
       if ([...password].length < 8) throw new Error('Use at least 8 characters.')
       if (password !== confirm) throw new Error('The passwords do not match.')
       await flush()
-      const { recovery } = await rpc(reset ? 'resetPassword' : 'lock', { id: n.id, credential, password })
-      // Discard sensitive fields before fetching any fresh list metadata.
+      await rpc(reset ? 'resetPassword' : 'lock', { id: n.id, credential, password })
       resetQuery()
-      Object.assign(n, { locked: true, hasRecovery: true, title: privateLabel(n.id), preview: '' })
+      Object.assign(n, { locked: true, hasRecovery: false, title: privateLabel(n.id), preview: '' })
       const entry = notes.find((row) => row.id === n.id)
       if (entry) Object.assign(entry, n)
-      showRecovery(recovery, reset)
       await openNote(n)
       await refresh()
       $('.note.selected')?.scrollIntoView({ block: 'nearest' })
@@ -615,8 +578,13 @@ function setPassword(reset) {
 function protect() {
   setPassword(false)
 }
-function resetPassword() {
-  setPassword(true)
+async function resetPassword() {
+  const id = current.id
+  // Hide an open note before showing the reset form, even if the user cancels.
+  if (opened) await navigate(() => openNote(current))
+  if (current?.id !== id || opened) return
+  const local = await rpc('canResetLocally', { id })
+  if (current?.id === id && !opened && !$('#dialog').open) setPassword(true, !local)
 }
 function unprotect() {
   const n = current

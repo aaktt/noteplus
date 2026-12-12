@@ -266,7 +266,7 @@ export function modal(title, cls = '') {
   if (!d.open) d.showModal()
   return d
 }
-// Never keep dismissed passwords, note previews or recovery keys in a hidden dialog.
+// Never keep dismissed passwords or note previews in a hidden dialog.
 $('#dialog').addEventListener('close', (e) => {
   const d = e.currentTarget
   if (d.open) return
@@ -279,7 +279,6 @@ $('#dialog').addEventListener('click', (e) => {
     r = d.getBoundingClientRect()
   if (
     !d.hasAttribute('aria-busy') &&
-    !d.classList.contains('recovery') &&
     e.target === d &&
     (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
   )

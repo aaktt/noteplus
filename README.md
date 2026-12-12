@@ -37,9 +37,13 @@ Backups include your files, preferences and custom background.
 
 ## Private notes
 
-Use the lock icon next to the pin. Pick a password and save the recovery key somewhere private. Locking encrypts the title, body, tags and attachments, and leaves the folder, dates and note number visible. Select the lock icon again to close an unlocked note. Switching notes also locks it.
+Use the lock beside the pin to hide a note while sharing your screen. Set a password, then select **Lock note**. The title, text, tags and files stay hidden until you unlock it. The folder, date and note number remain visible. Switching notes locks it again.
 
-Use **Reset password** on a locked note with your current password or recovery key. Set a new password and save the replacement key. Losing both credentials means the note cannot be recovered. Older backups keep the credentials and contents they had when created, including any copies made before you locked the note.
+Forgot the password? Select **Reset password**, enter a new password twice and select **Save**. The note stays locked, so the reset won’t put its contents on screen.
+
+**Anyone using your Windows account can reset these passwords.** Each note is encrypted, and [Windows Data Protection](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the local reset information. Keep your password if you plan to move a backup to another PC.
+
+For notes locked before v0.1.1, unlock once with your existing password to enable local reset. If you forgot it, you can use your original recovery key in **Reset password**. Older notes cannot be recovered without either credential. On a new Windows profile, unlock a restored note once before using local reset.
 
 ## Build from source
 

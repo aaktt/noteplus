@@ -147,7 +147,7 @@ const snapshot = (page, name) =>
 const saved = (page) => page.locator('#saved span').filter({ hasText: 'Saved locally' }).waitFor()
 const note = (page) => page.locator('#list .note').filter({ hasText: title })
 const editor = (page) => page.locator('#editor [contenteditable=true]')
-let privateId, recoveryKey
+let privateId
 const privateNote = (page) => page.locator('#list .note[data-id="' + privateId + '"]')
 
 async function verifyBlank(page) {
@@ -161,29 +161,23 @@ async function verifyBlank(page) {
 }
 
 async function verifyLocked(page) {
+  await page.locator('#dialog').waitFor({ state: 'hidden' })
   await privateNote(page).filter({ hasText: 'Locked note' }).waitFor()
   await page.locator('#blank').getByText('Unlock note').waitFor()
   assert.equal(await privateNote(page).locator('strong').textContent(), 'Private note · ' + privateId)
   assert.equal(await page.locator('#title').inputValue(), '')
   assert.equal(await editor(page).count(), 0)
-  const displayed = await page.locator('#shell').innerHTML()
+  const displayed = await page.locator('body').innerHTML()
+  assert.doesNotMatch(displayed, /NP-(?:[A-F0-9]{8}-){7}[A-F0-9]{8}/i)
   for (const secret of [title, 'violet bridge', 'sample.txt']) {
     assert(!displayed.includes(secret), 'A locked note exposed private content')
   }
 }
 
-async function saveRecoveryKey(page) {
-  const key = (await page.locator('#recovery-key').textContent()).trim()
-  assert.match(key, /^NP-(?:[A-F0-9]{8}-){7}[A-F0-9]{8}$/i)
-  await page.locator('#recovery-done').click()
-  await page.locator('#dialog').waitFor({ state: 'hidden' })
-  assert(!(await page.locator('#dialog').textContent()).includes(key), 'Recovery key retained after Done')
-  await verifyLocked(page)
-  return key
-}
-
 async function submitPasswords(page, ...values) {
   const fields = page.locator('#dialog input[type=password]')
+  await fields.first().waitFor()
+  assert.equal(await fields.count(), values.length, 'Unexpected credential prompt')
   for (const [index, value] of values.entries()) await fields.nth(index).fill(value)
   await page.locator('#dialog button[type=submit]').click()
 }
@@ -281,7 +275,7 @@ try {
     privateId = await note(page).getAttribute('data-id')
     await page.locator('#lock-note').click()
     await submitPasswords(page, passphrase, passphrase)
-    recoveryKey = await saveRecoveryKey(page)
+    await verifyLocked(page)
     console.log('Passed creation, autosave, attachment, search, wallpaper and locking')
   })
   await desktop(2, async (page) => {
@@ -299,17 +293,16 @@ try {
     await privateNote(page).click()
     await verifyLocked(page)
     await page.locator('#reset-password').click()
-    const invalidKey = recoveryKey.slice(0, -1) + (recoveryKey.endsWith('0') ? '1' : '0')
-    await submitPasswords(page, invalidKey, replacement, replacement)
-    await page
-      .locator('#dialog .err')
-      .filter({ hasText: /password|recovery/i })
-      .waitFor()
+    await submitPasswords(page, replacement, replacement + ' mismatch')
+    await page.locator('#dialog .err').filter({ hasText: /match/i }).waitFor()
     assert.equal(await editor(page).count(), 0)
-    await submitPasswords(page, recoveryKey, replacement, replacement)
-    const nextKey = await saveRecoveryKey(page)
-    assert(nextKey !== recoveryKey, 'Password reset did not rotate the recovery key')
-    console.log('Passed locked note privacy, invalid recovery key, reset and key rotation')
+    await page.locator('#dialog').getByRole('button', { name: 'Cancel' }).click()
+    await verifyLocked(page)
+    await page.locator('#reset-password').click()
+    assert.equal(await page.locator('#dialog input[type=password]').first().inputValue(), '')
+    await submitPasswords(page, replacement, replacement)
+    await verifyLocked(page)
+    console.log('Passed confirmation mismatch, cancellation and keyless reset without showing the note')
     await page.locator('#blank').getByText('Unlock note').click()
     await submitPasswords(page, passphrase)
     await page
@@ -321,6 +314,18 @@ try {
     await editor(page).filter({ hasText: text }).waitFor()
     assert.equal(await page.locator('#title').inputValue(), title)
     await page.locator('#editor .file-card').filter({ hasText: 'sample.txt' }).waitFor()
+    // Reset from the open editor must hide the document behind the dialog too.
+    await page.locator('#more').click()
+    await page.locator('#menu').getByText('Reset password').click()
+    await page.locator('#dialog input[type=password]').first().waitFor()
+    assert.equal(await editor(page).count(), 0)
+    assert.equal(await page.locator('#title').inputValue(), '')
+    assert(!(await page.locator('body').innerText()).includes(text))
+    await page.locator('#dialog').getByRole('button', { name: 'Cancel' }).click()
+    await verifyLocked(page)
+    await page.locator('#blank').getByText('Unlock note').click()
+    await submitPasswords(page, replacement)
+    await editor(page).filter({ hasText: text }).waitFor()
     await page.locator('#more').click()
     await page.locator('#menu').getByText('Move to Trash').click()
     await privateNote(page).waitFor({ state: 'detached' })

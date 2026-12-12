@@ -266,7 +266,7 @@ export function settings(flush, tab = 'appearance') {
       })
       const actions = el('div', 'actions')
       actions.append(backup, restore)
-      panel.append(actions, el('hr'), el('small', 'hint', 'note+   ·   0.1.0   ·   Stored on this PC'))
+      panel.append(actions, el('hr'), el('small', 'hint', 'note+   ·   0.1.1   ·   Stored on this PC'))
       return
     }
     const toggle = el('div', 'toggle')

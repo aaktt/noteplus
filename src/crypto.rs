@@ -4,7 +4,6 @@ use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
     aead::{Aead, AeadCore, OsRng, Payload, rand_core::RngCore},
 };
-use std::fmt::Write;
 use zeroize::Zeroizing;
 
 pub type Key = Zeroizing<[u8; 32]>;
@@ -28,29 +27,7 @@ pub fn derive(password: &str, salt: &[u8]) -> Result<Key> {
     Ok(key)
 }
 
-// Each lock or password change gets an independent 256-bit wrapping key.
-// Only the authenticated envelope is stored alongside the note.
-pub fn issue_recovery(id: i64, note_key: &Key) -> Result<(String, Vec<u8>)> {
-    let mut wrapping = Key::default();
-    OsRng
-        .try_fill_bytes(wrapping.as_mut())
-        .map_err(|_| anyhow::anyhow!("Could not generate a recovery key."))?;
-    let envelope = seal(
-        Some(&wrapping),
-        note_key.as_ref(),
-        &format!("recovery/v1/{id}"),
-    )?;
-    let mut printable = String::with_capacity(74);
-    printable.push_str("NP");
-    for chunk in wrapping.chunks_exact(4) {
-        printable.push('-');
-        for byte in chunk {
-            write!(printable, "{byte:02X}")?;
-        }
-    }
-    Ok((printable, envelope))
-}
-
+// Read existing v0.1.0 codes only. New locks never issue a printable key.
 pub fn recover(id: i64, credential: &str, envelope: &[u8]) -> Option<Key> {
     let code = credential.trim();
     if !code.is_ascii() || code.len() != 74 || !code[..3].eq_ignore_ascii_case("NP-") {

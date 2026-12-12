@@ -186,9 +186,11 @@ fn locked_content_stays_private_after_edit_and_reopen() -> Result<()> {
     let password = "passphrase for this test";
     let unlock = json!({"op":"unlock","id":id,"password":password});
     let lock = db.handle(&json!({"op":"lock","id":id,"password":password}))?;
+    assert!(lock.is_null());
     let entries = search(&mut db, "")?;
     assert_eq!(entries[0]["title"], format!("Private note · {id}"));
-    assert_eq!(entries[0]["hasRecovery"], true);
+    assert_eq!(entries[0]["hasRecovery"], false);
+    assert_eq!(db.handle(&json!({"op":"canResetLocally","id":id}))?, true);
     assert_eq!(entries[0]["locked"], true);
     assert_eq!(entries[0]["preview"], "");
     for q in [
@@ -215,13 +217,17 @@ fn locked_content_stays_private_after_edit_and_reopen() -> Result<()> {
     drop(db);
 
     let raw = fs::read(tmp.db())?;
+    let salt: Vec<u8> =
+        Connection::open(tmp.db())?
+            .query_row("SELECT salt FROM notes WHERE id=?", [id], |r| r.get(0))?;
+    let note_key = legacy_key(password, &salt);
+    assert!(!raw.windows(note_key.len()).any(|w| w == note_key));
     for token in [
         "private-test-phrase",
         "changed-secret-tag",
         "private-attachment-bytes",
         "First private title",
         "Edited private title",
-        lock["recovery"].as_str().unwrap(),
         password,
     ] {
         assert!(
@@ -233,6 +239,12 @@ fn locked_content_stays_private_after_edit_and_reopen() -> Result<()> {
     assert!(db.handle(&json!({"op":"read","id":id})).is_err());
     assert_eq!(db.handle(&unlock)?, doc);
     db.handle(&json!({"op":"unprotect","id":id}))?;
+    let remaining: i64 = Connection::open(tmp.db())?.query_row(
+        "SELECT count(*) FROM note_local_reset",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(remaining, 0);
     let listed = search(&mut db, "edited private title")?;
     assert_eq!(listed[0]["title"], "Edited private title");
     assert_eq!(listed[0]["hasRecovery"], false);
@@ -424,7 +436,7 @@ fn removed_files_remain_undoable_until_leaving_and_are_omitted_from_backups() ->
 }
 
 #[test]
-fn password_changes_rotate_both_credentials_without_losing_attachments() -> Result<()> {
+fn local_reset_relocks_after_restart_and_preserves_attachments() -> Result<()> {
     let tmp = Scratch::new()?;
     let mut db = tmp.open()?;
     let id = db.handle(&json!({"op":"new"}))?.as_i64().unwrap();
@@ -437,65 +449,73 @@ fn password_changes_rotate_both_credentials_without_losing_attachments() -> Resu
     );
     assert_eq!(db.handle(&json!({"op":"read","id":id}))?, doc);
     let initial = "first test passphrase";
-    let mut key = db.handle(&json!({"op":"lock","id":id,"password":initial}))?["recovery"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(key.starts_with("NP-") && key.len() == 74);
+    db.handle(&json!({"op":"lock","id":id,"password":initial}))?;
     doc["privateTitle"] = json!("vault sample");
     let copied = tmp.0.join("recovery.noteplus");
     db.backup(&copied)?;
     drop(db);
     let mut db = Store::open(copied.clone())?;
-    let reset = |input: &str, password: &str| json!({"op":"resetPassword","id":id,"credential":input,"password":password});
+    let reset = |password: &str| json!({"op":"resetPassword","id":id,"password":password});
     let unlock = |password: &str| json!({"op":"unlock","id":id,"password":password});
+    assert_eq!(db.handle(&json!({"op":"canResetLocally","id":id}))?, true);
     let before = fs::read(&copied)?;
-    assert!(
-        db.handle(&reset("incorrect credential", "another password"))
-            .is_err()
-    );
-    assert!(db.handle(&reset(&key, "short")).is_err());
-    assert!(db.handle(&reset(&key, initial)).is_err());
+    let mut wrong = reset("another password");
+    wrong["credential"] = json!("incorrect credential");
+    assert!(db.handle(&wrong).is_err());
+    assert!(db.handle(&reset("short")).is_err());
+    assert!(db.handle(&reset(initial)).is_err());
     assert_eq!(before, fs::read(&copied)?);
-    assert!(db.handle(&unlock(&key)).is_err());
-    assert_eq!(db.handle(&unlock(initial))?, doc);
-    assert!(
-        db.handle(&reset("wrong even while open", "another password"))
-            .is_err()
-    );
+    // Reset directly while locked, then reset a second time while open.
     let mut old = initial;
-    for (new, by_key) in [
-        ("second test passphrase", true),
-        ("third test passphrase", false),
-    ] {
-        let response = db.handle(&reset(if by_key { &key } else { old }, new))?;
+    for new in ["second test passphrase", "third test passphrase"] {
+        assert!(db.handle(&reset(new))?.is_null());
         assert!(db.handle(&json!({"op":"read","id":id})).is_err());
         assert!(db.asset(id, asset).is_err());
         assert!(db.handle(&unlock(old)).is_err());
-        assert!(db.handle(&reset(&key, "stale recovery attempt")).is_err());
-        let fresh = response["recovery"].as_str().unwrap();
-        assert!(fresh != key && fresh.len() == 74);
+        assert!(search(&mut db, "vault sample")?.is_empty());
         assert_eq!(db.handle(&unlock(new))?, doc);
         assert_eq!(db.asset(id, asset)?, b"test attachment");
-        key = fresh.to_string();
         old = new;
     }
     db.handle(&json!({"op":"trash","id":id,"value":true}))?;
     db.handle(&json!({"op":"delete","id":id}))?;
     let remaining: i64 =
         Connection::open(copied)?
-            .query_row("SELECT count(*) FROM note_recovery", [], |r| r.get(0))?;
+            .query_row("SELECT count(*) FROM note_local_reset", [], |r| r.get(0))?;
     assert_eq!(remaining, 0);
     Ok(())
 }
 
-#[test]
-fn old_notes_without_recovery_envelopes_migrate_on_unlock_or_password_change() -> Result<()> {
+fn legacy_key(password: &str, salt: &[u8]) -> [u8; 32] {
     use argon2::{Algorithm, Argon2, Params, Version};
+    let mut key = [0; 32];
+    Argon2::new(
+        Algorithm::Argon2id,
+        Version::V0x13,
+        Params::new(32768, 3, 1, Some(32)).unwrap(),
+    )
+    .hash_password_into(password.as_bytes(), salt, &mut key)
+    .unwrap();
+    key
+}
+
+fn legacy_seal(key: &[u8; 32], nonce: [u8; 24], msg: &[u8], context: &str) -> Vec<u8> {
     use chacha20poly1305::{
         KeyInit, XChaCha20Poly1305, XNonce,
         aead::{Aead, Payload},
     };
+    let cipher = XChaCha20Poly1305::new(key.into());
+    let mut data = nonce.to_vec();
+    let payload = Payload {
+        msg,
+        aad: context.as_bytes(),
+    };
+    data.extend(cipher.encrypt(XNonce::from_slice(&nonce), payload).unwrap());
+    data
+}
+
+#[test]
+fn old_notes_without_recovery_envelopes_migrate_on_unlock_or_password_change() -> Result<()> {
     let tmp = Scratch::new()?;
     let mut db = tmp.open()?;
     let id = db.handle(&json!({"op":"new"}))?.as_i64().unwrap();
@@ -503,47 +523,52 @@ fn old_notes_without_recovery_envelopes_migrate_on_unlock_or_password_change() -
     drop(db);
     // Reproduce the old storage format: plaintext title, encrypted body and no recovery table.
     let db = Connection::open(tmp.db())?;
-    db.execute_batch("DROP TABLE note_recovery")?;
+    db.execute_batch("DROP TABLE note_recovery; DROP TABLE note_local_reset")?;
     let mut doc = body("Legacy note");
     let password = "legacy fixture";
     let salt = [7u8; 16];
-    let mut key = [0; 32];
-    Argon2::new(
-        Algorithm::Argon2id,
-        Version::V0x13,
-        Params::new(32768, 3, 1, Some(32)).unwrap(),
-    )
-    .hash_password_into(password.as_bytes(), &salt, &mut key)
-    .unwrap();
-    let cipher = XChaCha20Poly1305::new((&key).into());
+    let key = legacy_key(password, &salt);
     for n in [id, second] {
-        let nonce = [n as u8; 24];
-        let mut data = nonce.to_vec();
-        let aad = format!("note/{n}");
-        data.extend(
-            cipher
-                .encrypt(
-                    XNonce::from_slice(&nonce),
-                    Payload {
-                        msg: &serde_json::to_vec(&doc)?,
-                        aad: aad.as_bytes(),
-                    },
-                )
-                .unwrap(),
+        let data = legacy_seal(
+            &key,
+            [n as u8; 24],
+            &serde_json::to_vec(&doc)?,
+            &format!("note/{n}"),
         );
-        db.execute("UPDATE notes SET title='legacy secret title',search='legacy secret title',body=?,salt=? WHERE id=?",rusqlite::params![data,salt.as_slice(),n])?;
+        db.execute(
+            "UPDATE notes SET title='legacy secret title',search='legacy secret title',body=?,salt=? WHERE id=?",
+            rusqlite::params![data,salt.as_slice(),n],
+        )?;
     }
     drop(db);
     let mut db = tmp.open()?;
     assert!(search(&mut db, "legacy")?.is_empty());
     assert_eq!(search(&mut db, "")?[0]["hasRecovery"], false);
+    let can_reset = |note| json!({"op":"canResetLocally","id":note});
+    assert_eq!(db.handle(&can_reset(id))?, false);
+    assert!(
+        db.handle(&json!({"op":"unlock","id":id,"password":"wrong password"}))
+            .is_err()
+    );
+    assert_eq!(db.handle(&can_reset(id))?, false);
     doc["privateTitle"] = json!("legacy secret title");
     assert_eq!(
         db.handle(&json!({"op":"unlock","id":id,"password":password}))?,
         doc
     );
-    let changed=db.handle(&json!({"op":"resetPassword","id":second,"credential":password,"password":"new passphrase"}))?;
-    assert!(changed["recovery"].is_string());
+    assert_eq!(db.handle(&can_reset(id))?, true);
+    // These notes deliberately share a salt and password. A local reset
+    // envelope still belongs to only one note.
+    Connection::open(tmp.db())?.execute(
+        "INSERT INTO note_local_reset SELECT ?1, envelope FROM note_local_reset WHERE note=?2",
+        [second, id],
+    )?;
+    assert_eq!(db.handle(&can_reset(second))?, false);
+    let mut reset = json!({"op":"resetPassword","id":second,"password":"new passphrase"});
+    assert!(db.handle(&reset).is_err());
+    reset["credential"] = json!(password);
+    assert!(db.handle(&reset)?.is_null());
+    assert_eq!(db.handle(&can_reset(second))?, true);
     assert_eq!(
         db.handle(&json!({"op":"unlock","id":second,"password":"new passphrase"}))?,
         doc
@@ -554,5 +579,51 @@ fn old_notes_without_recovery_envelopes_migrate_on_unlock_or_password_change() -
         |r| r.get(0),
     )?;
     assert_eq!(exposed, 0);
+    Ok(())
+}
+
+#[test]
+fn legacy_recovery_key_can_enable_local_reset_once() -> Result<()> {
+    let tmp = Scratch::new()?;
+    let mut db = tmp.open()?;
+    let id = db.handle(&json!({"op":"new"}))?.as_i64().unwrap();
+    let password = "legacy password";
+    let mut doc = body("unseen contents");
+    db.handle(&json!({"op":"save","id":id,"title":"legacy","body":doc}))?;
+    db.handle(&json!({"op":"lock","id":id,"password":password}))?;
+    drop(db);
+
+    // Recreate the v0.1.0 envelope using a deterministic test-only key.
+    let sql = Connection::open(tmp.db())?;
+    sql.execute_batch("DROP TABLE note_local_reset")?;
+    let salt: Vec<u8> = sql.query_row("SELECT salt FROM notes WHERE id=?", [id], |r| r.get(0))?;
+    let key = legacy_key(password, &salt);
+    let code = format!("NP{}", "-ABABABAB".repeat(8));
+    let envelope = legacy_seal(&[0xab; 32], [7; 24], &key, &format!("recovery/v1/{id}"));
+    sql.execute(
+        "INSERT INTO note_recovery(note,envelope) VALUES(?,?)",
+        rusqlite::params![id, envelope],
+    )?;
+    drop(sql);
+
+    let mut db = tmp.open()?;
+    let can_reset = json!({"op":"canResetLocally","id":id});
+    let mut reset = json!({"op":"resetPassword","id":id,"password":"replacement password"});
+    assert_eq!(db.handle(&can_reset)?, false);
+    assert_eq!(search(&mut db, "")?[0]["hasRecovery"], true);
+    assert!(db.handle(&reset).is_err());
+    reset["credential"] = json!(code);
+    assert!(db.handle(&reset)?.is_null());
+    assert!(db.handle(&json!({"op":"read","id":id})).is_err());
+    assert_eq!(search(&mut db, "")?[0]["hasRecovery"], false);
+    assert_eq!(db.handle(&can_reset)?, true);
+    reset["password"] = json!("next password");
+    assert!(db.handle(&reset).is_err());
+    db.handle(&json!({"op":"resetPassword","id":id,"password":"next password"}))?;
+    doc["privateTitle"] = json!("legacy");
+    assert_eq!(
+        db.handle(&json!({"op":"unlock","id":id,"password":"next password"}))?,
+        doc
+    );
     Ok(())
 }

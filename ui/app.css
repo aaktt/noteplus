@@ -890,33 +890,6 @@ select {
 .note.private svg {
   color: var(--bright);
 }
-.recovery .dialog-head h2 {
-  white-space: normal;
-}
-.recovery .dialog-head .ic {
-  display: none;
-}
-#recovery-key {
-  display: block;
-  cursor: text;
-  user-select: all;
-  padding: 14px;
-  margin-block: 14px 10px;
-  background: var(--field);
-  border: 1px solid var(--hair);
-  border-radius: 8px;
-  overflow-wrap: anywhere;
-  font:
-    15px/1.6 Consolas,
-    monospace;
-  color: var(--bright);
-}
-#recovery-copy {
-  margin-right: auto;
-}
-.recovery .hint {
-  max-width: 43ch;
-}
 
 footer {
   height: 36px;

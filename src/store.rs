@@ -1,4 +1,5 @@
 use crate::crypto::{self, Key};
+use crate::local_reset;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, OptionalExtension, params};
@@ -71,9 +72,14 @@ fn collect_detached(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn ensure_recovery_table(db: &Connection) -> Result<()> {
+fn ensure_reset_tables(db: &Connection) -> Result<()> {
+    // Keep v0.1.0 recovery envelopes readable until the next password change.
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS note_recovery (
+        note INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+        envelope BLOB NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS note_local_reset (
         note INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
         envelope BLOB NOT NULL
     );",
@@ -166,7 +172,7 @@ impl Store {
             db.execute_batch(include_str!("schema.sql"))?;
         }
         collect_detached(&db)?;
-        ensure_recovery_table(&db)?;
+        ensure_reset_tables(&db)?;
         Ok(Self {
             db,
             path,
@@ -303,8 +309,19 @@ impl Store {
             .query_row("SELECT title FROM notes WHERE id=?", [id], |r| r.get(0))?)
     }
 
-    // Re-key the document, files and recovery envelope atomically. A reset always
-    // re-authenticates, even if the note happens to be open in the editor.
+    fn reset_key(&self, id: i64, salt: &[u8]) -> Result<Option<Key>> {
+        let envelope: Option<Vec<u8>> = self
+            .db
+            .query_row(
+                "SELECT envelope FROM note_local_reset WHERE note=?",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(envelope.and_then(|data| local_reset::unwrap(id, salt, &data)))
+    }
+
+    // Re-key the document, files and Windows reset data atomically.
     fn protect(
         &mut self,
         id: i64,
@@ -322,23 +339,27 @@ impl Store {
                 (old, body)
             }
             (Some(salt), Some(new_password), Some(input)) => {
-                const INVALID: &str = "Incorrect password or recovery key.";
-                ensure!(!input.is_empty(), INVALID);
-                let envelope: Option<Vec<u8>> = self
-                    .db
-                    .query_row(
-                        "SELECT envelope FROM note_recovery WHERE note=?",
-                        [id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                let old = match envelope.and_then(|wrapped| crypto::recover(id, input, &wrapped)) {
-                    Some(key) => key,
-                    None => crypto::derive(input, &salt)?,
+                let old = if input.is_empty() {
+                    self.reset_key(id, &salt)?
+                        .context("Unlock this note once to enable reset on this PC.")?
+                } else {
+                    let legacy: Option<Vec<u8>> = self
+                        .db
+                        .query_row(
+                            "SELECT envelope FROM note_recovery WHERE note=?",
+                            [id],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    match legacy.and_then(|wrapped| crypto::recover(id, input, &wrapped)) {
+                        Some(key) => key,
+                        None => crypto::derive(input, &salt)?,
+                    }
                 };
-                let body = self
-                    .body(id, Some(&old))
-                    .map_err(|_| anyhow::anyhow!(INVALID))?;
+                // Authenticate the original ciphertext before making any changes.
+                let body = self.body(id, Some(&old)).map_err(|_| {
+                    anyhow::anyhow!("Could not verify the old password or reset data.")
+                })?;
                 ensure!(
                     new_password != input && crypto::derive(new_password, &salt)? != old,
                     "Choose a different password."
@@ -374,21 +395,16 @@ impl Store {
         )?;
         write_body(&tx, id, &title, &body, new.as_ref())?;
         tx.execute("DELETE FROM note_recovery WHERE note=?", [id])?;
-        let result = if let Some(key) = new.as_ref() {
-            let (code, envelope) = crypto::issue_recovery(id, key)?;
+        tx.execute("DELETE FROM note_local_reset WHERE note=?", [id])?;
+        if let (Some(key), Some(salt)) = (&new, &salt) {
             tx.execute(
-                "INSERT INTO note_recovery(note,envelope) VALUES(?,?)",
-                params![id, envelope],
+                "INSERT INTO note_local_reset(note,envelope) VALUES(?,?)",
+                params![id, local_reset::wrap(id, salt, key)?],
             )?;
-            let mut response = json!({});
-            response["recovery"] = Value::String(code);
-            response
-        } else {
-            Value::Null
-        };
+        }
         tx.commit()?;
         self.unlocked = None;
-        Ok(result)
+        Ok(Value::Null)
     }
 
     pub fn media(&self, path: &str) -> Result<Vec<u8>> {
@@ -451,7 +467,7 @@ impl Store {
         copy.run_to_completion(256, std::time::Duration::from_millis(1), None)?;
         drop(copy);
         collect_detached(&self.db)?;
-        ensure_recovery_table(&self.db)?;
+        ensure_reset_tables(&self.db)?;
         self.unlocked = None;
         Ok(safety)
     }
@@ -617,6 +633,12 @@ impl Store {
                 return Ok(json!(file));
             }
             "lock" => return self.protect(id, Some(text("password")), None),
+            "canResetLocally" => {
+                let Some(salt) = self.salt(id)? else {
+                    return Ok(Value::Bool(false));
+                };
+                return Ok(Value::Bool(self.reset_key(id, &salt)?.is_some()));
+            }
             "resetPassword" => {
                 return self.protect(id, Some(text("password")), Some(text("credential")));
             }
@@ -631,6 +653,16 @@ impl Store {
                     write_body(&tx, id, &title, &body, Some(&key))?;
                     tx.commit()?;
                     body["privateTitle"] = json!(title);
+                }
+                // An authenticated unlock can enable reset for an old note or a
+                // restored backup. A DPAPI outage must never block password access.
+                if self.reset_key(id, &salt)?.as_ref() != Some(&key)
+                    && let Ok(envelope) = local_reset::wrap(id, &salt, &key)
+                {
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO note_local_reset(note,envelope) VALUES(?,?)",
+                        params![id, envelope],
+                    )?;
                 }
                 self.unlocked = Some((id, key));
                 return Ok(body);
